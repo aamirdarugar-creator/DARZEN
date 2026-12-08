@@ -38,7 +38,7 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
     private var awakeUntil = 0L
     private val main = Handler(Looper.getMainLooper())
     private val wake = listOf(
-        "darzen", "darren", "dar zen", "darzan", "dar zan", "darzin", "dar zin"
+        "nova", "no va", "novah", "novo", "nover", "noba"
     )
     private val modelDir = "vosk-model-small-en-us-0.15"
     private val modelUrl =
@@ -63,8 +63,8 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
             NotificationChannel(ch, "DARZEN", NotificationManager.IMPORTANCE_LOW)
         )
         val n = Notification.Builder(this, ch)
-            .setContentTitle("DARZEN is listening")
-            .setContentText("Say Darzen")
+            .setContentTitle("Nova is listening")
+            .setContentText("Say Nova")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
@@ -107,7 +107,7 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
             model = Model(File(filesDir, modelDir).absolutePath)
             main.post {
                 startListening()
-                say("DARZEN is ready. Say Darzen.")
+                say("Nova is ready. Say Nova.")
             }
         } catch (e: Exception) {
             say("I could not load my listening brain")

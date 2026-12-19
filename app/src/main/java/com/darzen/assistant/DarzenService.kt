@@ -36,9 +36,17 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
     private var model: Model? = null
     private var speech: SpeechService? = null
     private var awakeUntil = 0L
+    private var wokeThisUtterance = false
     private val main = Handler(Looper.getMainLooper())
     private val wake = listOf(
         "nova", "no va", "novah", "novo", "nover", "noba"
+    )
+    private val replies = listOf(
+        "Yes sir",
+        "At your service, sir",
+        "Right here, sir",
+        "How can I help, sir?",
+        "Listening, sir"
     )
     private val modelDir = "vosk-model-small-en-us-0.15"
     private val modelUrl =
@@ -88,10 +96,14 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
         ttsReady = true
     }
 
-    private fun say(msg: String) {
+    private fun speak(msg: String) {
         if (!ttsReady) return
         main.post { speech?.setPause(true) }
         tts.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "darzen")
+    }
+
+    private fun say(msg: String) {
+        speak("$msg, sir")
     }
 
     private fun has(p: String): Boolean =
@@ -101,13 +113,13 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
         try {
             val ready = File(filesDir, "$modelDir/conf/model.conf")
             if (!ready.exists()) {
-                say("Downloading my listening brain. Please keep Wi-Fi on.")
+                say("Downloading my listening brain. Please keep Wi-Fi on")
                 downloadModel()
             }
             model = Model(File(filesDir, modelDir).absolutePath)
             main.post {
                 startListening()
-                say("Nova is ready. Say Nova.")
+                speak("Nova is ready, sir")
             }
         } catch (e: Exception) {
             say("I could not load my listening brain")
@@ -151,20 +163,38 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
         }
     }
 
+    override fun onPartialResult(hypothesis: String?) {
+        if (wokeThisUtterance) return
+        val p = try {
+            JSONObject(hypothesis ?: "").optString("partial")
+        } catch (e: Exception) {
+            ""
+        }
+        if (p.isBlank()) return
+        val low = p.lowercase()
+        if (wake.any { low.contains(it) }) {
+            wokeThisUtterance = true
+            awakeUntil = System.currentTimeMillis() + 8000
+            speak(replies.random())
+        }
+    }
+
     override fun onResult(hypothesis: String?) {
         val text = try {
             JSONObject(hypothesis ?: "").optString("text")
         } catch (e: Exception) {
             ""
         }
+        val already = wokeThisUtterance
+        wokeThisUtterance = false
         if (text.isBlank()) return
         var cmd = text.lowercase()
         val hit = wake.firstOrNull { cmd.contains(it) }
         if (hit != null) {
             cmd = cmd.substringAfter(hit).trim()
             if (cmd.isEmpty()) {
-                awakeUntil = System.currentTimeMillis() + 15000
-                say("At your service")
+                awakeUntil = System.currentTimeMillis() + 8000
+                if (!already) speak(replies.random())
             } else {
                 awakeUntil = 0L
                 handle(cmd)
@@ -175,7 +205,6 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
         }
     }
 
-    override fun onPartialResult(hypothesis: String?) {}
     override fun onFinalResult(hypothesis: String?) {}
     override fun onError(exception: Exception?) {}
     override fun onTimeout() {}

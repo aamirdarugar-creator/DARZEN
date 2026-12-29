@@ -6,6 +6,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -26,6 +28,8 @@ import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 import java.io.File
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
@@ -47,6 +51,12 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
         "Right here, sir",
         "How can I help, sir?",
         "Listening, sir"
+    )
+    private val appAliases = mapOf(
+        "yt" to "youtube",
+        "insta" to "instagram",
+        "ig" to "instagram",
+        "fb" to "facebook"
     )
     private val modelDir = "vosk-model-small-en-us-0.15"
     private val modelUrl =
@@ -111,15 +121,18 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
 
     private fun loadModel() {
         try {
+            var downloaded = false
             val ready = File(filesDir, "$modelDir/conf/model.conf")
             if (!ready.exists()) {
                 say("Downloading my listening brain. Please keep Wi-Fi on")
                 downloadModel()
+                downloaded = true
             }
             model = Model(File(filesDir, modelDir).absolutePath)
+            val firstTime = downloaded
             main.post {
                 startListening()
-                speak("Nova is ready, sir")
+                if (firstTime) speak("Nova is ready, sir")
             }
         } catch (e: Exception) {
             say("I could not load my listening brain")
@@ -215,9 +228,40 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
             cmd.contains("weather") -> weather()
             cmd.startsWith("call ") -> callContact(cmd.removePrefix("call ").trim())
             cmd.startsWith("open ") -> openApp(cmd.removePrefix("open ").trim())
-            cmd.contains("lock") -> say("Lock is not added yet")
+            cmd.contains("unlock") ->
+                say("I can only lock the phone. Please unlock it with your fingerprint or PIN")
+            cmd.contains(Regex("\\block\\b")) -> lockPhone()
+            cmd.contains("time") -> tellTime()
+            cmd.contains("date") || cmd.contains("what day") -> tellDate()
             else -> say("Sorry, I did not understand $cmd")
         }
+    }
+
+    private fun lockPhone() {
+        val dpm = getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(this, DarzenAdmin::class.java)
+        if (dpm == null || !dpm.isAdminActive(admin)) {
+            say("Phone lock is off. Please open the Darzen app and turn it on")
+            return
+        }
+        say("Locking the phone")
+        main.postDelayed({
+            try {
+                dpm.lockNow()
+            } catch (e: SecurityException) {
+                say("I could not lock the phone")
+            }
+        }, 1500)
+    }
+
+    private fun tellTime() {
+        val t = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        say("The time is $t")
+    }
+
+    private fun tellDate() {
+        val d = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(Date())
+        say("Today is $d")
     }
 
     @SuppressLint("MissingPermission")
@@ -264,18 +308,38 @@ class DarzenService : Service(), TextToSpeech.OnInitListener, RecognitionListene
         }
     }
 
-    private fun openApp(name: String) {
+    private fun normalize(s: String): String =
+        s.lowercase().replace(Regex("[^a-z0-9]"), "")
+
+    private fun openApp(rawName: String) {
+        val name = rawName.removePrefix("the ").removeSuffix(" app").trim()
+        var target = normalize(name)
+        target = appAliases[target] ?: target
+        if (target.isEmpty()) {
+            say("Which app")
+            return
+        }
         val pm = packageManager
-        val app = pm.getInstalledApplications(0).firstOrNull {
-            pm.getApplicationLabel(it).toString().lowercase().contains(name)
+        val apps = pm.getInstalledApplications(0).filter {
+            pm.getLaunchIntentForPackage(it.packageName) != null
+        }
+        val exact = apps.firstOrNull {
+            normalize(pm.getApplicationLabel(it).toString()) == target
+        }
+        val app = exact ?: apps.firstOrNull {
+            normalize(pm.getApplicationLabel(it).toString()).contains(target)
         }
         val intent = if (app != null) pm.getLaunchIntentForPackage(app.packageName) else null
         if (intent == null) {
             say("I could not find the app $name")
-        } else {
-            say("Opening $name")
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return
+        }
+        say("Opening $name")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
             startActivity(intent)
+        } catch (e: Exception) {
+            say("Android blocked opening $name")
         }
     }
 
